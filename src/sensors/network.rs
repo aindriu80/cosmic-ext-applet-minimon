@@ -30,6 +30,7 @@ const UNITS_SHORT: [&str; 5] = ["b", "K", "M", "G", "T"];
 const UNITS_LONG: [&str; 5] = ["bps", "Kbps", "Mbps", "Gbps", "Tbps"];
 const UNITS_SHORT_BYTES: [&str; 5] = ["B", "K", "M", "G", "T"];
 const UNITS_LONG_BYTES: [&str; 5] = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"];
+const UNITS_LONG_TOTAL_BYTES: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
 
 use std::sync::LazyLock;
 
@@ -570,7 +571,12 @@ impl Network {
 
     /// Format a number of bytes, rather than a bandwidth in bits per second.
     fn makebytes(val: u64, format: UnitVariant) -> String {
-        Self::format_scaled(val as f64, format, UNITS_SHORT_BYTES, UNITS_LONG_BYTES)
+        Self::format_scaled(
+            val as f64,
+            format,
+            UNITS_SHORT_BYTES,
+            UNITS_LONG_TOTAL_BYTES,
+        )
     }
 
     fn format_scaled(
@@ -822,6 +828,14 @@ mod tests {
 
         network.config.total_period = NetworkTotalPeriod::Session;
         assert_eq!(network.total_combined_label(UnitVariant::Short), "⇅Σ2.00K");
+        assert_eq!(
+            network.total_combined_label(UnitVariant::Long),
+            "⇅Σ   2.00 KB"
+        );
+        assert_eq!(
+            Network::makestr(12_720_000_000, UnitVariant::Long, true),
+            "1.59 GB/s"
+        );
 
         network.config.total_period = NetworkTotalPeriod::Today;
         assert_eq!(network.total_combined_label(UnitVariant::Short), "⇅Σ500B");
