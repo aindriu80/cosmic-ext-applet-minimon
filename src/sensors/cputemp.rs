@@ -1,6 +1,6 @@
 use crate::{
     colorpicker::DemoGraph,
-    config::{ChartColors, ChartKind, ColorVariant, CpuTempConfig, DeviceKind},
+    config::{ChartColors, ChartKind, ColorVariant, CpuTempConfig, DeviceKind, ThemeMode},
     fl,
     sensors::INVALID_IMG,
     svg_graph::SvgColors,
@@ -134,7 +134,7 @@ impl HwmonTemp {
 pub struct CpuTemp {
     hwmon_temp: Option<HwmonTemp>,
     samples: super::temperature_history::TemperatureHistory,
-    graph_options: Vec<&'static str>,
+    graph_options: Vec<super::GraphOption>,
     unit_options: Vec<&'static str>,
     /// colors cached so we don't need to convert to string every time
     svg_colors: SvgColors,
@@ -163,6 +163,13 @@ impl DemoGraph for CpuTemp {
                 log::error!("StackedBars not supported for CpuTemp");
                 INVALID_IMG.to_string()
             }
+            // show a bar of 40% of max
+            ChartKind::VerticalBar => crate::svg_graph::level_bars(
+                &[40.0],
+                &[crate::svg_graph::LevelFill::Graph1],
+                true,
+                &self.svg_colors,
+            ),
         }
     }
 
@@ -170,14 +177,15 @@ impl DemoGraph for CpuTemp {
         self.config.colors()
     }
 
-    fn set_colors(&mut self, colors: &ChartColors) {
+    fn set_colors(&mut self, colors: &ChartColors, mode: ThemeMode) {
         *self.config.colors_mut() = *colors;
-        self.svg_colors.set_colors(colors);
+        self.svg_colors.set_colors(colors, mode);
     }
 
     fn color_choices(&self) -> Vec<(&'static str, ColorVariant)> {
         match self.config.chart {
             ChartKind::Line => (*super::COLOR_CHOICES_LINE).into(),
+            ChartKind::VerticalBar => (*super::COLOR_CHOICES_LEVEL).into(),
             ChartKind::Ring => (*super::COLOR_CHOICES_RING).into(),
             ChartKind::Heat => (*super::COLOR_CHOICES_HEAT).into(),
             ChartKind::StackedBars => panic!("StackedBars not supported for CpuTemp"),
@@ -198,7 +206,7 @@ impl Sensor for CpuTemp {
         if let Some(cfg) = config.downcast_ref::<CpuTempConfig>() {
             self.samples.set_floor(cfg.min_temp);
             self.config = cfg.clone();
-            self.svg_colors.set_colors(cfg.colors());
+            self.svg_colors.set_colors(cfg.colors(), ThemeMode::current());
         }
     }
 
@@ -207,7 +215,12 @@ impl Sensor for CpuTemp {
     }
 
     fn set_graph_kind(&mut self, kind: ChartKind) {
-        assert!(kind == ChartKind::Line || kind == ChartKind::Ring || kind == ChartKind::Heat);
+        assert!(
+            kind == ChartKind::Line
+                || kind == ChartKind::Ring
+                || kind == ChartKind::Heat
+                || kind == ChartKind::VerticalBar
+        );
         self.config.chart = kind;
     }
 
@@ -232,6 +245,7 @@ impl Sensor for CpuTemp {
     fn chart(
         &self,
     ) -> cosmic::widget::Container<crate::app::Message, cosmic::Theme, cosmic::Renderer> {
+        let mode = ThemeMode::current();
         let mut max: f64 = 100.0;
         if let Some(hwmon) = &self.hwmon_temp {
             max = hwmon.crit_temp;
@@ -249,6 +263,7 @@ impl Sensor for CpuTemp {
                     latest as f32,
                     &value,
                     &self.config.colors,
+                    mode,
                 ))
             }
             ChartKind::Line => chart_container!(crate::charts::line::LineChart::new(
@@ -257,12 +272,14 @@ impl Sensor for CpuTemp {
                 &VecDeque::new(),
                 Some(max),
                 &self.config.colors,
+                mode,
             )),
             ChartKind::Heat => chart_container!(crate::charts::heat::HeatChart::new(
                 MAX_SAMPLES,
                 self.samples.raw(),
                 Some(max),
                 &self.config.colors,
+                mode,
             )),
         }
     }
@@ -304,6 +321,16 @@ impl Sensor for CpuTemp {
                 log::error!("StackedBars not supported for CpuTemp");
                 INVALID_IMG.to_string()
             }
+            ChartKind::VerticalBar => crate::svg_graph::level_bars(
+                &[super::temperature_level(
+                    self.latest_sample(),
+                    max,
+                    self.config.min_temp,
+                )],
+                &[crate::svg_graph::LevelFill::Graph1],
+                true,
+                &self.svg_colors,
+            ),
         };
         super::svg_icon_container::<Message>(svg)
     }
@@ -354,11 +381,11 @@ impl Sensor for CpuTemp {
             ))
             .add(ui::chart_type_row(
                 &self.graph_options,
-                Some(kind.into()),
-                |index| Message::SelectGraphType(DeviceKind::CpuTemp, index.into()),
+                kind,
+                move |choice| Message::SelectGraphType(DeviceKind::CpuTemp, choice),
             ))
             .add(ui::chart_color_row(
-                ui::chart_swatch(config.colors(), kind),
+                ui::chart_swatch(config.colors(), kind, ThemeMode::current()),
                 Message::ColorPickerOpen(DeviceKind::CpuTemp, kind, None),
             ));
 
@@ -387,12 +414,12 @@ impl Default for CpuTemp {
         let mut cpu = CpuTemp {
             hwmon_temp: hwmon,
             samples: super::temperature_history::TemperatureHistory::new(MAX_SAMPLES),
-            graph_options: super::GRAPH_OPTIONS_RING_LINE_HEAT.to_vec(),
-            svg_colors: SvgColors::new(&ChartColors::default()),
+            graph_options: super::GRAPH_OPTIONS_RING_LINE_HEAT.clone(),
+            svg_colors: SvgColors::new(&ChartColors::default(), ThemeMode::current()),
             unit_options: super::UNIT_OPTIONS.to_vec(),
             config: CpuTempConfig::default(),
         };
-        cpu.set_colors(&ChartColors::default());
+        cpu.set_colors(&ChartColors::default(), ThemeMode::current());
         cpu
     }
 }

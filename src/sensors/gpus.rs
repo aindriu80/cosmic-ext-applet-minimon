@@ -14,7 +14,7 @@ use crate::colorpicker::DemoGraph;
 use crate::config::DeviceKind;
 use crate::ui;
 use crate::{
-    config::{ChartColors, ChartKind, ColorVariant, GpuTempConfig, GpuUsageConfig, GpuVramConfig},
+    config::{ChartColors, ChartKind, ColorVariant, GpuTempConfig, GpuUsageConfig, GpuVramConfig, ThemeMode},
     fl,
     svg_graph::SvgColors,
 };
@@ -131,7 +131,7 @@ impl Gpus {
 pub struct GpuGraph {
     id: String,
     samples: BoundedVecDeque<f64>,
-    graph_options: Vec<&'static str>,
+    graph_options: Vec<super::GraphOption>,
     svg_colors: SvgColors,
     disabled: bool,
     disabled_colors: SvgColors,
@@ -162,8 +162,8 @@ impl GpuGraph {
         GpuGraph {
             id: id.to_owned(),
             samples: BoundedVecDeque::from_iter(std::iter::repeat_n(0.0, MAX_SAMPLES), MAX_SAMPLES),
-            graph_options: super::GRAPH_OPTIONS_RING_LINE.to_vec(),
-            svg_colors: SvgColors::new(&ChartColors::default()),
+            graph_options: super::GRAPH_OPTIONS_RING_LINE.clone(),
+            svg_colors: SvgColors::new(&ChartColors::default(), ThemeMode::current()),
             disabled: false,
             disabled_colors: SvgColors {
                 background: String::from("#FFFFFF20"),
@@ -180,7 +180,7 @@ impl GpuGraph {
     fn update_config(&mut self, config: &dyn Any, _refresh_rate: u32) {
         if let Some(cfg) = config.downcast_ref::<GpuUsageConfig>() {
             self.config = cfg.clone();
-            self.svg_colors = SvgColors::new(cfg.colors());
+            self.svg_colors = SvgColors::new(cfg.colors(), ThemeMode::current());
         }
     }
 
@@ -192,6 +192,7 @@ impl GpuGraph {
 
     #[cfg(feature = "lyon_charts")]
     pub fn chart<'a>(&self) -> cosmic::widget::Container<crate::app::Message, Theme, Renderer> {
+        let mode = ThemeMode::current();
         if self.config.kind == ChartKind::Ring {
             let mut latest = self.latest_sample();
             let mut text = String::with_capacity(10);
@@ -216,6 +217,7 @@ impl GpuGraph {
                 latest as f32,
                 &text,
                 &self.config.colors,
+                mode,
             ))
         } else {
             chart_container!(crate::charts::line::LineChart::new(
@@ -224,6 +226,7 @@ impl GpuGraph {
                 &VecDeque::new(),
                 Some(100.0),
                 &self.config.colors,
+                mode,
             ))
         }
     }
@@ -254,6 +257,17 @@ impl GpuGraph {
                 &value,
                 percentage,
                 None,
+                if self.disabled {
+                    &self.disabled_colors
+                } else {
+                    &self.svg_colors
+                },
+            )
+        } else if self.config.chart == ChartKind::VerticalBar {
+            crate::svg_graph::level_bars(
+                &[self.latest_sample().clamp(0.0, 100.0)],
+                &[crate::svg_graph::LevelFill::Graph1],
+                true,
                 if self.disabled {
                     &self.disabled_colors
                 } else {
@@ -322,6 +336,13 @@ impl DemoGraph for GpuGraph {
                 100.0,
                 &self.svg_colors,
             ),
+            // show a bar of 40% of max
+            ChartKind::VerticalBar => crate::svg_graph::level_bars(
+                &[40.0],
+                &[crate::svg_graph::LevelFill::Graph1],
+                true,
+                &self.svg_colors,
+            ),
             _ => {
                 log::error!("GPUGraph type not supported {:?}", self.config.chart);
                 INVALID_IMG.to_string()
@@ -333,16 +354,16 @@ impl DemoGraph for GpuGraph {
         self.config.colors()
     }
 
-    fn set_colors(&mut self, colors: &ChartColors) {
+    fn set_colors(&mut self, colors: &ChartColors, mode: ThemeMode) {
         *self.config.colors_mut() = *colors;
-        self.svg_colors.set_colors(colors);
+        self.svg_colors.set_colors(colors, mode);
     }
 
     fn color_choices(&self) -> Vec<(&'static str, ColorVariant)> {
-        if self.config.chart == ChartKind::Line {
-            (*super::COLOR_CHOICES_LINE).into()
-        } else {
-            (*super::COLOR_CHOICES_RING).into()
+        match self.config.chart {
+            ChartKind::Line => (*super::COLOR_CHOICES_LINE).into(),
+            ChartKind::VerticalBar => (*super::COLOR_CHOICES_LEVEL).into(),
+            _ => (*super::COLOR_CHOICES_RING).into(),
         }
     }
 
@@ -358,7 +379,7 @@ impl DemoGraph for GpuGraph {
 pub struct VramGraph {
     id: String,
     samples: BoundedVecDeque<f64>,
-    graph_options: Vec<&'static str>,
+    graph_options: Vec<super::GraphOption>,
     total: f64,
     svg_colors: SvgColors,
     disabled: bool,
@@ -376,9 +397,9 @@ impl VramGraph {
         VramGraph {
             id: id.to_owned(),
             samples: BoundedVecDeque::from_iter(std::iter::repeat_n(0.0, MAX_SAMPLES), MAX_SAMPLES),
-            graph_options: super::GRAPH_OPTIONS_RING_LINE.to_vec(),
+            graph_options: super::GRAPH_OPTIONS_RING_LINE.clone(),
             total,
-            svg_colors: SvgColors::new(&ChartColors::default()),
+            svg_colors: SvgColors::new(&ChartColors::default(), ThemeMode::current()),
             disabled: false,
             disabled_colors: SvgColors {
                 background: String::from("#FFFFFF20"),
@@ -395,7 +416,7 @@ impl VramGraph {
     fn update_config(&mut self, config: &dyn Any, _refresh_rate: u32) {
         if let Some(cfg) = config.downcast_ref::<GpuVramConfig>() {
             self.config = cfg.clone();
-            self.svg_colors = SvgColors::new(cfg.colors());
+            self.svg_colors = SvgColors::new(cfg.colors(), ThemeMode::current());
         }
     }
 
@@ -409,6 +430,7 @@ impl VramGraph {
     pub fn chart<'a>(
         &self,
     ) -> cosmic::widget::Container<crate::app::Message, cosmic::Theme, cosmic::Renderer> {
+        let mode = ThemeMode::current();
         if self.config.kind == ChartKind::Ring {
             let latest = self.latest_sample();
             let mut text = String::with_capacity(10);
@@ -437,6 +459,7 @@ impl VramGraph {
                 pct,
                 &text,
                 &self.config.colors,
+                mode,
             ))
         } else {
             chart_container!(crate::charts::line::LineChart::new(
@@ -445,6 +468,7 @@ impl VramGraph {
                 &VecDeque::new(),
                 Some(self.total),
                 &self.config.colors,
+                mode,
             ))
         }
     }
@@ -472,6 +496,20 @@ impl VramGraph {
                 &value,
                 percentage,
                 None,
+                if self.disabled {
+                    &self.disabled_colors
+                } else {
+                    &self.svg_colors
+                },
+            )
+        } else if self.config.chart == ChartKind::VerticalBar {
+            crate::svg_graph::level_bars(
+                &[crate::svg_graph::level_percent(
+                    self.latest_sample(),
+                    self.total,
+                )],
+                &[crate::svg_graph::LevelFill::Graph1],
+                true,
                 if self.disabled {
                     &self.disabled_colors
                 } else {
@@ -533,7 +571,7 @@ pub struct TempGraph {
     id: String,
     samples: super::temperature_history::TemperatureHistory,
     unit_options: Vec<&'static str>,
-    graph_options: Vec<&'static str>,
+    graph_options: Vec<super::GraphOption>,
     max_temp: f64,
     svg_colors: SvgColors,
     disabled: bool,
@@ -548,9 +586,9 @@ impl TempGraph {
             id: id.to_owned(),
             samples: super::temperature_history::TemperatureHistory::new(MAX_SAMPLES),
             unit_options: super::UNIT_OPTIONS.to_vec(),
-            graph_options: super::GRAPH_OPTIONS_RING_LINE_HEAT.to_vec(),
+            graph_options: super::GRAPH_OPTIONS_RING_LINE_HEAT.clone(),
             max_temp: 100.0,
-            svg_colors: SvgColors::new(&ChartColors::default()),
+            svg_colors: SvgColors::new(&ChartColors::default(), ThemeMode::current()),
             disabled: false,
             disabled_colors: SvgColors {
                 background: String::from("#FFFFFF20"),
@@ -568,7 +606,7 @@ impl TempGraph {
         if let Some(cfg) = config.downcast_ref::<GpuTempConfig>() {
             self.samples.set_floor(cfg.min_temp);
             self.config = cfg.clone();
-            self.svg_colors = SvgColors::new(cfg.colors());
+            self.svg_colors = SvgColors::new(cfg.colors(), ThemeMode::current());
         }
     }
 
@@ -580,6 +618,7 @@ impl TempGraph {
     pub fn chart(
         &self,
     ) -> cosmic::widget::Container<crate::app::Message, cosmic::Theme, cosmic::Renderer> {
+        let mode = ThemeMode::current();
         match self.config.kind {
             ChartKind::Ring => {
                 let mut latest = self.latest_sample();
@@ -605,6 +644,7 @@ impl TempGraph {
                     } else {
                         &self.config.colors
                     },
+                    mode,
                 ))
             }
             ChartKind::Line => chart_container!(crate::charts::line::LineChart::new(
@@ -617,6 +657,7 @@ impl TempGraph {
                 } else {
                     &self.config.colors
                 },
+                mode,
             )),
             ChartKind::Heat => chart_container!(crate::charts::heat::HeatChart::new(
                 MAX_SAMPLES,
@@ -627,6 +668,7 @@ impl TempGraph {
                 } else {
                     &self.config.colors
                 },
+                mode,
             )),
         }
     }
@@ -666,6 +708,16 @@ impl TempGraph {
                 log::error!("StackedBars not supported for GpuTemp");
                 INVALID_IMG.to_string()
             }
+            ChartKind::VerticalBar => crate::svg_graph::level_bars(
+                &[super::temperature_level(
+                    self.latest_sample(),
+                    self.max_temp,
+                    self.config.min_temp,
+                )],
+                &[crate::svg_graph::LevelFill::Graph1],
+                true,
+                colors,
+            ),
         };
         super::svg_icon_container::<Message>(svg)
     }
@@ -734,6 +786,13 @@ impl DemoGraph for TempGraph {
                 log::error!("StackedBars not supported for GpuTemp");
                 INVALID_IMG.to_string()
             }
+            // show a bar of 40% of max
+            ChartKind::VerticalBar => crate::svg_graph::level_bars(
+                &[40.0],
+                &[crate::svg_graph::LevelFill::Graph1],
+                true,
+                &self.svg_colors,
+            ),
         }
     }
 
@@ -741,14 +800,15 @@ impl DemoGraph for TempGraph {
         self.config.colors()
     }
 
-    fn set_colors(&mut self, colors: &ChartColors) {
+    fn set_colors(&mut self, colors: &ChartColors, mode: ThemeMode) {
         *self.config.colors_mut() = *colors;
-        self.svg_colors.set_colors(colors);
+        self.svg_colors.set_colors(colors, mode);
     }
 
     fn color_choices(&self) -> Vec<(&'static str, ColorVariant)> {
         match self.config.chart {
             ChartKind::Line => (*super::COLOR_CHOICES_LINE).into(),
+            ChartKind::VerticalBar => (*super::COLOR_CHOICES_LEVEL).into(),
             ChartKind::Ring => (*super::COLOR_CHOICES_RING).into(),
             ChartKind::Heat => (*super::COLOR_CHOICES_HEAT).into(),
             ChartKind::StackedBars => panic!("StackedBars not supported for GpuTemp"),
@@ -801,6 +861,13 @@ impl DemoGraph for VramGraph {
                 32.0,
                 &self.svg_colors,
             ),
+            // show a bar of 40% of max
+            ChartKind::VerticalBar => crate::svg_graph::level_bars(
+                &[40.0],
+                &[crate::svg_graph::LevelFill::Graph1],
+                true,
+                &self.svg_colors,
+            ),
             _ => {
                 log::error!("VRAM Graph type not supported {:?}", self.config.chart);
                 INVALID_IMG.to_string()
@@ -812,16 +879,16 @@ impl DemoGraph for VramGraph {
         self.config.colors()
     }
 
-    fn set_colors(&mut self, colors: &ChartColors) {
+    fn set_colors(&mut self, colors: &ChartColors, mode: ThemeMode) {
         *self.config.colors_mut() = *colors;
-        self.svg_colors.set_colors(colors);
+        self.svg_colors.set_colors(colors, mode);
     }
 
     fn color_choices(&self) -> Vec<(&'static str, ColorVariant)> {
-        if self.config.chart == ChartKind::Line {
-            (*super::COLOR_CHOICES_LINE).into()
-        } else {
-            (*super::COLOR_CHOICES_RING).into()
+        match self.config.chart {
+            ChartKind::Line => (*super::COLOR_CHOICES_LINE).into(),
+            ChartKind::VerticalBar => (*super::COLOR_CHOICES_LEVEL).into(),
+            _ => (*super::COLOR_CHOICES_RING).into(),
         }
     }
 
@@ -974,11 +1041,11 @@ impl Gpu {
             ))
             .add(ui::chart_type_row(
                 &self.gpu.graph_options,
-                Some(kind.into()),
-                move |index| Message::GpuSelectGraphType(id.clone(), DeviceKind::Gpu, index.into()),
+                kind,
+                move |choice| Message::GpuSelectGraphType(id.clone(), DeviceKind::Gpu, choice),
             ))
             .add(ui::chart_color_row(
-                config.colors().graph1,
+                ui::chart_swatch(config.colors(), kind, ThemeMode::current()),
                 Message::ColorPickerOpen(DeviceKind::Gpu, kind, Some(self.id())),
             ))
             .into()
@@ -1014,13 +1081,11 @@ impl Gpu {
             ))
             .add(ui::chart_type_row(
                 &self.vram.graph_options,
-                Some(kind.into()),
-                move |index| {
-                    Message::GpuSelectGraphType(id.clone(), DeviceKind::Vram, index.into())
-                },
+                kind,
+                move |choice| Message::GpuSelectGraphType(id.clone(), DeviceKind::Vram, choice),
             ))
             .add(ui::chart_color_row(
-                config.colors().graph1,
+                ui::chart_swatch(config.colors(), kind, ThemeMode::current()),
                 Message::ColorPickerOpen(DeviceKind::Vram, kind, Some(self.id())),
             ))
             .into()
@@ -1070,13 +1135,13 @@ impl Gpu {
             }))
             .add(ui::chart_type_row(
                 &self.temp.graph_options,
-                Some(kind.into()),
-                move |index| {
-                    Message::GpuSelectGraphType(graph_id.clone(), DeviceKind::GpuTemp, index.into())
+                kind,
+                move |choice| {
+                    Message::GpuSelectGraphType(graph_id.clone(), DeviceKind::GpuTemp, choice)
                 },
             ))
             .add(ui::chart_color_row(
-                ui::chart_swatch(config.colors(), kind),
+                ui::chart_swatch(config.colors(), kind, ThemeMode::current()),
                 Message::ColorPickerOpen(DeviceKind::GpuTemp, kind, Some(self.id())),
             ))
             .into()

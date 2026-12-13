@@ -1,7 +1,7 @@
 use crate::{
     barchart::StackedBarSvg,
     colorpicker::DemoGraph,
-    config::{ChartColors, ChartKind, ColorVariant, CpuConfig, DeviceKind},
+    config::{ChartColors, ChartKind, ColorVariant, CpuConfig, DeviceKind, ThemeMode},
     fl,
     sensors::INVALID_IMG,
     svg_graph::SvgColors,
@@ -45,11 +45,22 @@ pub static COLOR_CHOICES_LINE: LazyLock<[(&'static str, ColorVariant); 3]> = Laz
     ]
 });
 
-static GRAPH_OPTIONS_RING_LINE_BARS: LazyLock<[&'static str; 3]> = LazyLock::new(|| {
+static GRAPH_OPTIONS_RING_LINE_BARS: LazyLock<Vec<super::GraphOption>> = LazyLock::new(|| {
+    super::graph_options(&[
+        ChartKind::Ring,
+        ChartKind::Line,
+        ChartKind::StackedBars,
+        ChartKind::VerticalBar,
+    ])
+});
+
+/// Fill, track, background and frame of the vertical bar chart.
+pub static COLOR_CHOICES_LEVEL: LazyLock<[(&'static str, ColorVariant); 4]> = LazyLock::new(|| {
     [
-        fl!("graph-type-ring").leak(),
-        fl!("graph-type-line").leak(),
-        fl!("graph-type-bars").leak(),
+        (fl!("graph-cpu-load").leak(), ColorVariant::Graph1),
+        (fl!("graph-cpu-idle").leak(), ColorVariant::Graph2),
+        (fl!("graph-line-back").leak(), ColorVariant::Background),
+        (fl!("graph-line-frame").leak(), ColorVariant::Frame),
     ]
 });
 
@@ -94,7 +105,7 @@ pub struct Cpu {
     samples_sum: BoundedVecDeque<f64>,
     // CPU load for the last MAX_SAMPLES updates, split into user and system
     samples_split: BoundedVecDeque<CpuLoad>,
-    graph_options: Vec<&'static str>,
+    graph_options: Vec<super::GraphOption>,
     /// colors cached so we don't need to convert to string every time
     svg_colors: SvgColors,
     config: CpuConfig,
@@ -151,6 +162,13 @@ impl DemoGraph for Cpu {
                 );
                 StackedBarSvg::default().svg(&map, &self.svg_colors)
             }
+            // show a bar of 40% of max
+            ChartKind::VerticalBar => crate::svg_graph::level_bars(
+                &[40.0],
+                &[crate::svg_graph::LevelFill::Graph1],
+                true,
+                &self.svg_colors,
+            ),
         }
     }
 
@@ -158,9 +176,9 @@ impl DemoGraph for Cpu {
         self.config.colors()
     }
 
-    fn set_colors(&mut self, colors: &ChartColors) {
+    fn set_colors(&mut self, colors: &ChartColors, mode: ThemeMode) {
         *self.config.colors_mut() = *colors;
-        self.svg_colors.set_colors(colors);
+        self.svg_colors.set_colors(colors, mode);
     }
 
     fn color_choices(&self) -> Vec<(&'static str, ColorVariant)> {
@@ -168,6 +186,7 @@ impl DemoGraph for Cpu {
             ChartKind::Line => (*COLOR_CHOICES_LINE).into(),
             ChartKind::Ring => (*COLOR_CHOICES_RING).into(),
             ChartKind::StackedBars => (*COLOR_CHOICES_BARS).into(),
+            ChartKind::VerticalBar => (*COLOR_CHOICES_LEVEL).into(),
             _ => panic!(
                 "CPU color_choices {:?} wrong chart type!",
                 self.config.chart
@@ -188,7 +207,7 @@ impl Sensor for Cpu {
     fn update_config(&mut self, config: &dyn Any, _refresh_rate: u32) {
         if let Some(cfg) = config.downcast_ref::<CpuConfig>() {
             self.config = cfg.clone();
-            self.svg_colors.set_colors(cfg.colors());
+            self.svg_colors.set_colors(cfg.colors(), ThemeMode::current());
         }
     }
 
@@ -198,7 +217,10 @@ impl Sensor for Cpu {
 
     fn set_graph_kind(&mut self, kind: ChartKind) {
         assert!(
-            kind == ChartKind::Line || kind == ChartKind::Ring || kind == ChartKind::StackedBars
+            kind == ChartKind::Line
+                || kind == ChartKind::Ring
+                || kind == ChartKind::StackedBars
+                || kind == ChartKind::VerticalBar
         );
         self.config.chart = kind;
     }
@@ -218,6 +240,7 @@ impl Sensor for Cpu {
 
     #[cfg(feature = "lyon_charts")]
     fn chart<'a>(&self) -> cosmic::widget::Container<crate::app::Message, Theme, Renderer> {
+        let mode = ThemeMode::current();
         if self.config.kind == ChartKind::Ring {
             let latest = self.latest_sample();
             let mut value = String::with_capacity(10);
@@ -235,6 +258,7 @@ impl Sensor for Cpu {
                 latest as f32,
                 &value,
                 &self.config.colors,
+                mode,
             ))
         } else {
             chart_container!(crate::charts::line::LineChart::new(
@@ -243,6 +267,7 @@ impl Sensor for Cpu {
                 &VecDeque::new(),
                 Some(100.0),
                 &self.config.colors,
+                mode,
             ))
         }
     }
@@ -281,6 +306,12 @@ impl Sensor for Cpu {
                 log::error!("Heat not supported!");
                 INVALID_IMG.to_string()
             }
+            ChartKind::VerticalBar => crate::svg_graph::level_bars(
+                &[self.latest_sample().clamp(0.0, 100.0)],
+                &[crate::svg_graph::LevelFill::Graph1],
+                true,
+                &self.svg_colors,
+            ),
         };
         super::svg_icon_container::<Message>(svg)
     }
@@ -288,14 +319,6 @@ impl Sensor for Cpu {
     fn settings_ui(&'_ self) -> Element<'_, crate::app::Message> {
         let config = &self.config;
         let kind = self.graph_kind();
-
-        // The Heat kind is not supported here, so Bars takes its place in the
-        // dropdown numbering.
-        let selected: Option<usize> = if kind == ChartKind::StackedBars {
-            Some(2)
-        } else {
-            Some(kind.into())
-        };
 
         let mut section = settings::section().add(
             settings::item::builder(fl!("enable-chart"))
@@ -350,17 +373,11 @@ impl Sensor for Cpu {
         section
             .add(ui::chart_type_row(
                 &self.graph_options,
-                selected,
-                move |index| {
-                    let mut choice: ChartKind = index.into();
-                    if choice != ChartKind::Ring && choice != ChartKind::Line {
-                        choice = ChartKind::StackedBars;
-                    }
-                    Message::SelectGraphType(DeviceKind::Cpu, choice)
-                },
+                kind,
+                move |choice| Message::SelectGraphType(DeviceKind::Cpu, choice),
             ))
             .add(ui::chart_color_row(
-                config.colors().graph1,
+                ui::chart_swatch(config.colors(), kind, ThemeMode::current()),
                 Message::ColorPickerOpen(DeviceKind::Cpu, kind, None),
             ))
             .into()
@@ -380,10 +397,10 @@ impl Cpu {
         let mut value = String::with_capacity(6);
         value.push('0');
 
-        let graph_opts: Vec<&'static str> = if is_horizontal {
-            (*GRAPH_OPTIONS_RING_LINE_BARS).into()
+        let graph_opts: Vec<super::GraphOption> = if is_horizontal {
+            (*GRAPH_OPTIONS_RING_LINE_BARS).clone()
         } else {
-            (*super::GRAPH_OPTIONS_RING_LINE).into()
+            (*super::GRAPH_OPTIONS_RING_LINE).clone()
         };
 
         // Initialize CPU/Core structures
@@ -431,12 +448,12 @@ impl Cpu {
                 ),
                 MAX_SAMPLES,
             ),
-            graph_options: graph_opts.to_vec(),
-            svg_colors: SvgColors::new(&ChartColors::default()),
+            graph_options: graph_opts,
+            svg_colors: SvgColors::new(&ChartColors::default(), ThemeMode::current()),
             config: CpuConfig::default(),
             name,
         };
-        cpu.set_colors(&ChartColors::default());
+        cpu.set_colors(&ChartColors::default(), ThemeMode::current());
         cpu
     }
 
