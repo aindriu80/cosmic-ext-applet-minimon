@@ -776,9 +776,11 @@ mod tests {
         network.update_config(&config, 1000);
         assert!(network.download.iter().all(|value| *value == 0));
         assert!(network.upload.iter().all(|value| *value == 0));
-        assert!(network
-            .interface_names()
-            .contains(&"missing-test-interface".into()));
+        assert!(
+            network
+                .interface_names()
+                .contains(&"missing-test-interface".into())
+        );
         network.download.push_back(42);
         config.show_bytes = true;
         network.update_config(&config, 1000);
